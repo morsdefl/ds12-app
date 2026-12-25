@@ -1,5 +1,5 @@
 const SHIFT_CODE = 'ds12';
-const API_BASE = 'https://api.example.invalid'; // адрес развёрнутого FastAPI
+const API_BASE = 'https://api.example.invalid'; // подставить адрес развёрнутого FastAPI (HTTPS)
 const OUTBOX_KEY = 'ds12_outbox_v1';
 
 function loadOutbox() {
@@ -65,30 +65,12 @@ async function enqueueMutation(mutation) {
 }
 
 async function flushOutbox() {
-
-const updated = await res.json().catch(() => null);
-if (updated && updated.id && typeof updated.version === 'number') {
-  const target = state.orders.find(o => o.id === updated.id);
-  if (target) {
-    Object.assign(target, updated);
-    saveState();
-    render();
-  }
-}
-if (updated && updated.sku && typeof updated.version === 'number') {
-  const item = state.stopList.find(s => s.sku === updated.sku);
-  if (item) {
-    Object.assign(item, updated);
-    saveState();
-    render();
-  }
-}
-
   if (!navigator.onLine || !state.token) return;
   const queue = loadOutbox();
   const remaining = [];
 
-  for (const op of queue) {
+  for (let i = 0; i < queue.length; i++) {
+    const op = queue[i];
     const res = await fetch(`${API_BASE}${op.path}`, {
       method: op.method,
       headers: getAuthHeaders({ 'If-Match': String(op.version ?? 1) }),
@@ -100,7 +82,7 @@ if (updated && updated.sku && typeof updated.version === 'number') {
       continue;
     }
     if (res.status === 401) {
-      remaining.push(op);
+      remaining.push(...queue.slice(i));
       state.token = null;
       saveState();
       openLoginModal('Требуется повторный вход');
@@ -117,11 +99,38 @@ if (updated && updated.sku && typeof updated.version === 'number') {
     }
     if (!res.ok) {
       remaining.push(op);
+      continue;
     }
+
+    const updated = await res.json().catch(() => null);
+    if (updated && updated.id && typeof updated.version === 'number') {
+      const target = state.orders.find((o) => o.id === updated.id);
+      if (target) {
+        Object.assign(target, updated);
+      }
+      for (let j = i + 1; j < queue.length; j++) {
+        if (queue[j].path.startsWith(`/api/orders/${updated.id}/`)) {
+          queue[j].version = updated.version;
+        }
+      }
+    }
+    if (updated && updated.sku && typeof updated.version === 'number') {
+      const item = state.stopList.find((s) => s.sku === updated.sku);
+      if (item) {
+        Object.assign(item, updated);
+      }
+      for (let j = i + 1; j < queue.length; j++) {
+        if (queue[j].path === `/api/stop-list/${updated.sku}`) {
+          queue[j].version = updated.version;
+        }
+      }
+    }
+    saveState();
+    render();
   }
 
   saveOutbox(remaining);
-  renderHeader();
+  if (typeof renderHeader === 'function') renderHeader();
 }
 
 function openLoginModal(hint = 'Вход в смену ДС-12') {
@@ -152,7 +161,7 @@ function openLoginModal(hint = 'Вход в смену ДС-12') {
 
 // Автодоставка очереди при появлении сети и периодический pull
 window.addEventListener('online', () => {
-  renderHeader();
+  if (typeof renderHeader === 'function') renderHeader();
   flushOutbox();
 });
 setInterval(() => {
