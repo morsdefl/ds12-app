@@ -1,477 +1,143 @@
-<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#e5e7eb" />
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="apple-touch-icon" href="./icon-192.png" />
-  <title>Доставка — панель смены</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100dvh;
-      background: #d9dde2;
-      color: #1f2328;
-      font-family: Arial, Helvetica, sans-serif;
-      display: flex;
-      justify-content: center;
-      padding: 12px;
-    }
-    .frame {
-      width: 100%;
-      max-width: 400px;
-      height: min(820px, 96dvh);
-      background: #f3f4f6;
-      border: 1px solid #9ca3af;
-      display: flex;
-      flex-direction: column;
-    }
-    .top {
-      background: #e5e7eb;
-      border-bottom: 1px solid #9ca3af;
-      padding: 10px 12px;
-    }
-    .top-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
-    }
-    .title {
-      font-size: 15px;
-      font-weight: 700;
-    }
-    .net {
-      font-size: 11px;
-      font-family: Consolas, monospace;
-      color: #374151;
-    }
-    .sub {
-      margin-top: 3px;
-      font-size: 12px;
-      color: #4b5563;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .filters {
-      display: flex;
-      gap: 4px;
-      padding: 6px 8px;
-      background: #f9fafb;
-      border-bottom: 1px solid #d1d5db;
-      overflow-x: auto;
-    }
-    .flt {
-      border: 1px solid #9ca3af;
-      background: #fff;
-      color: #1f2328;
-      padding: 4px 8px;
-      font-size: 12px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .flt.active {
-      background: #2563eb;
-      border-color: #1d4ed8;
-      color: #fff;
-    }
-    .main {
-      flex: 1;
-      overflow-y: auto;
-      padding: 8px;
-    }
-    .item {
-      background: #fff;
-      border: 1px solid #cbd5e1;
-      padding: 8px 10px;
-      margin-bottom: 8px;
-    }
-    .item-head {
-      display: flex;
-      justify-content: space-between;
-      font-size: 13px;
-      margin-bottom: 4px;
-    }
-    .mono {
-      font-family: Consolas, monospace;
-      font-size: 12px;
-    }
-    .st-bad { color: #b91c1c; font-weight: 700; }
-    .st-warn { color: #b45309; font-weight: 700; }
-    .st-ok { color: #15803d; font-weight: 700; }
-    .line { font-size: 12px; color: #374151; margin: 2px 0; }
-    .btns {
-      display: flex;
-      gap: 6px;
-      margin-top: 6px;
-    }
-    button.act {
-      padding: 5px 8px;
-      font-size: 12px;
-      border: 1px solid #6b7280;
-      background: #f3f4f6;
-      color: #111827;
-      cursor: pointer;
-    }
-    button.act:active { background: #e5e7eb; }
-    .tabs {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      border-top: 1px solid #9ca3af;
-      background: #e5e7eb;
-    }
-    .tabs button {
-      border: none;
-      border-right: 1px solid #cbd5e1;
-      background: transparent;
-      padding: 10px 4px;
-      font-size: 12px;
-      cursor: pointer;
-      color: #374151;
-    }
-    .tabs button:last-child { border-right: none; }
-    .tabs button.active {
-      background: #fff;
-      color: #111827;
-      font-weight: 700;
-    }
-    .modal-bg {
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,.35);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .modal-bg.open { display: flex; }
-    .modal {
-      width: 100%;
-      max-width: 320px;
-      background: #fff;
-      border: 1px solid #4b5563;
-      padding: 12px;
-    }
-    .modal input {
-      width: 100%;
-      padding: 6px;
-      margin: 8px 0;
-      border: 1px solid #6b7280;
-      font-size: 13px;
-    }
-    .modal .row-btn {
-      width: 100%;
-      text-align: left;
-      margin-bottom: 6px;
-    }
-    .log-row {
-      font-size: 12px;
-      font-family: Consolas, monospace;
-      padding: 5px 0;
-      border-bottom: 1px solid #e5e7eb;
-    }
-    .empty {
-      font-size: 12px;
-      color: #6b7280;
-      text-align: center;
-      padding: 20px 8px;
-    }
-  </style>
-</head>
-<body>
-  <div class="frame">
-    <div class="top">
-      <div class="top-row">
-        <div class="title">ДС-12 · Менеджер доставки</div>
-        <div class="net" id="netStatus">ONLINE</div>
-      </div>
-      <div class="sub" id="lastEvent">Статус: смена открыта</div>
-    </div>
+const SHIFT_CODE = 'ds12';
+const API_BASE = 'https://api.example.invalid'; // адрес развёрнутого FastAPI
+const OUTBOX_KEY = 'ds12_outbox_v1';
 
-    <div class="filters" id="filters"></div>
-    <div class="main" id="main"></div>
+function loadOutbox() {
+  try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch { return []; }
+}
 
-    <div class="tabs">
-      <button class="active" data-tab="orders">Заказы</button>
-      <button data-tab="stop">Стоп-лист</button>
-      <button data-tab="log">Лог</button>
-    </div>
-  </div>
+function saveOutbox(q) {
+  localStorage.setItem(OUTBOX_KEY, JSON.stringify(q));
+}
 
-  <div class="modal-bg" id="modalBg">
-    <div class="modal" id="modal"></div>
-  </div>
+function getAuthHeaders(extra = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extra };
+  if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+  return headers;
+}
 
-  <script>
-    const STORAGE_KEY = 'ds12_shift_state_v1';
+async function loginApi(username, password) {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  state.token = data.access_token;
+  state.role = data.role;
+  state.username = username;
+  saveState();
+  addLog(`Вход выполнен: ${username} (${data.role})`);
+  await pullShiftState();
+  await flushOutbox();
+}
 
-    const DEFAULT_STATE = {
-      orders: [
-        { id: 'ORD-401', sum: 2840, status: 'Опоздание', courier: 'Артём К.', sla: 'Просрочка 6 мин' },
-        { id: 'ORD-402', sum: 1590, status: 'Сборка', courier: '—', sla: 'Осталось 18 мин' },
-        { id: 'ORD-403', sum: 4120, status: 'В пути', courier: 'Денис Р.', sla: 'Осталось 9 мин' },
-        { id: 'ORD-404', sum: 980, status: 'Проблема', courier: 'Мария С.', sla: 'Просрочка 2 мин' }
-      ],
-      couriers: ['Артём К.', 'Денис Р.', 'Мария С.', 'Илья В.', 'Снять'],
-      stopList: [
-        { sku: 'SKU-104', name: 'Молоко 3.2% 1л', stopped: true },
-        { sku: 'SKU-219', name: 'Томаты черри 250г', stopped: false },
-        { sku: 'SKU-305', name: 'Хлеб ремесленный', stopped: false },
-        { sku: 'SKU-412', name: 'Куриное филе 500г', stopped: true }
-      ],
-      log: [
-        { time: '09:00', text: 'Смена открыта (ДС-12)' }
-      ],
-      lastEvent: 'Статус: смена открыта'
-    };
+async function pullShiftState() {
+  if (!navigator.onLine || !state.token) return;
+  const res = await fetch(`${API_BASE}/api/shifts/${SHIFT_CODE}/state`, {
+    headers: getAuthHeaders(),
+  });
+  if (res.status === 401) {
+    state.token = null;
+    saveState();
+    openLoginModal('Сессия истекла, войдите снова');
+    return;
+  }
+  if (!res.ok) return;
+  const remote = await res.json();
+  state.orders = remote.orders ?? state.orders;
+  state.stopList = remote.stopList ?? state.stopList;
+  if (Array.isArray(remote.log) && remote.log.length) state.log = remote.log;
+  saveState();
+  render();
+}
 
-    function loadState() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return structuredClone(DEFAULT_STATE);
-        return { ...structuredClone(DEFAULT_STATE), ...JSON.parse(raw) };
-      } catch {
-        return structuredClone(DEFAULT_STATE);
-      }
+async function enqueueMutation(mutation) {
+  const queue = loadOutbox();
+  queue.push({
+    ...mutation,
+    clientId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())),
+    ts: Date.now(),
+  });
+  saveOutbox(queue);
+  await flushOutbox();
+}
+
+async function flushOutbox() {
+  if (!navigator.onLine || !state.token) return;
+  const queue = loadOutbox();
+  const remaining = [];
+
+  for (const op of queue) {
+    const res = await fetch(`${API_BASE}${op.path}`, {
+      method: op.method,
+      headers: getAuthHeaders({ 'If-Match': String(op.version ?? 1) }),
+      body: JSON.stringify(op.body),
+    }).catch(() => null);
+
+    if (!res) {
+      remaining.push(op);
+      continue;
     }
-
-    function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch {}
-    }
-
-    let state = loadState();
-    let currentTab = 'orders';
-    let currentFilter = 'Все';
-
-    const filtersEl = document.getElementById('filters');
-    const mainEl = document.getElementById('main');
-    const lastEventEl = document.getElementById('lastEvent');
-    const netStatusEl = document.getElementById('netStatus');
-    const modalBg = document.getElementById('modalBg');
-    const modalEl = document.getElementById('modal');
-
-    function nowTime() {
-      const d = new Date();
-      return d.toTimeString().slice(0, 5);
-    }
-
-    function addLog(text) {
-      const time = nowTime();
-      state.log.unshift({ time, text });
-      if (state.log.length > 50) state.log.pop();
-      state.lastEvent = `${time} · ${text}`;
+    if (res.status === 401) {
+      remaining.push(op);
+      state.token = null;
       saveState();
-      renderHeader();
+      openLoginModal('Требуется повторный вход');
+      break;
     }
-
-    function renderHeader() {
-      lastEventEl.textContent = state.lastEvent;
-      netStatusEl.textContent = navigator.onLine ? 'ONLINE' : 'OFFLINE';
+    if (res.status === 409) {
+      addLog(`Конфликт версии по ${op.path} — обновляю состояние смены`);
+      await pullShiftState();
+      continue;
     }
-
-    function statusClass(status) {
-      if (status === 'Опоздание' || status === 'Проблема') return 'st-bad';
-      if (status === 'Сборка') return 'st-warn';
-      return 'st-ok';
+    if (res.status === 403) {
+      addLog(`Нет прав (RBAC) для ${op.path}`);
+      continue;
     }
-
-    function renderFilters() {
-      if (currentTab !== 'orders') {
-        filtersEl.style.display = 'none';
-        return;
-      }
-      filtersEl.style.display = 'flex';
-      const list = ['Все', 'Сборка', 'Опоздание', 'В пути', 'Проблема'];
-      filtersEl.innerHTML = list.map(f =>
-        `<button class="flt ${f === currentFilter ? 'active' : ''}" data-flt="${f}">${f}</button>`
-      ).join('');
-      filtersEl.querySelectorAll('button').forEach(btn => {
-        btn.onclick = () => {
-          currentFilter = btn.dataset.flt;
-          render();
-        };
-      });
+    if (!res.ok) {
+      remaining.push(op);
     }
+  }
 
-    function renderOrders() {
-      const items = currentFilter === 'Все'
-        ? state.orders
-        : state.orders.filter(o => o.status === currentFilter);
+  saveOutbox(remaining);
+  renderHeader();
+}
 
-      if (!items.length) {
-        mainEl.innerHTML = '<div class="empty">Заказов в этом статусе нет</div>';
-        return;
-      }
-
-      mainEl.innerHTML = items.map(o => `
-        <div class="item">
-          <div class="item-head">
-            <span class="mono"><b>${o.id}</b> (${o.sum} р.)</span>
-            <span class="${statusClass(o.status)}">${o.status}</span>
-          </div>
-          <div class="line">Курьер: ${o.courier}</div>
-          <div class="line">${o.sla}</div>
-          <div class="btns">
-            <button class="act" data-assign="${o.id}">Назначить</button>
-            <button class="act" data-inc="${o.id}">Инцидент</button>
-          </div>
-        </div>
-      `).join('');
-
-      mainEl.querySelectorAll('[data-assign]').forEach(btn => {
-        btn.onclick = () => openAssignModal(btn.dataset.assign);
-      });
-      mainEl.querySelectorAll('[data-inc]').forEach(btn => {
-        btn.onclick = () => openIncidentModal(btn.dataset.inc);
-      });
+function openLoginModal(hint = 'Вход в смену ДС-12') {
+  modalEl.innerHTML = `
+    <div class="title">${hint}</div>
+    <input id="loginUser" type="text" placeholder="Логин (например, mgr_ivan)" value="${state.username || ''}" />
+    <input id="loginPass" type="password" placeholder="Пароль" />
+    <div class="btns">
+      <button class="act" id="submitLogin">Войти</button>
+      <button class="act" id="cancelModal">Офлайн-режим</button>
+    </div>
+  `;
+  document.getElementById('submitLogin').onclick = async () => {
+    const u = document.getElementById('loginUser').value.trim();
+    const p = document.getElementById('loginPass').value;
+    if (!u) return;
+    try {
+      await loginApi(u, p);
+      closeModal();
+      render();
+    } catch (e) {
+      addLog(`Ошибка входа: ${e.message}`);
     }
+  };
+  document.getElementById('cancelModal').onclick = closeModal;
+  modalBg.classList.add('open');
+}
 
-    function renderStopList() {
-      mainEl.innerHTML = state.stopList.map((s, idx) => `
-        <div class="item">
-          <div class="item-head">
-            <span class="mono"><b>${s.sku}</b></span>
-            <span class="${s.stopped ? 'st-bad' : 'st-ok'}">${s.stopped ? 'В СТОПЕ' : 'В ПРОДАЖЕ'}</span>
-          </div>
-          <div class="line">${s.name}</div>
-          <div class="btns">
-            <button class="act" data-toggle-sku="${idx}">
-              ${s.stopped ? 'Вернуть в продажу' : 'Поставить в стоп'}
-            </button>
-          </div>
-        </div>
-      `).join('');
-
-      mainEl.querySelectorAll('[data-toggle-sku]').forEach(btn => {
-        btn.onclick = () => {
-          const idx = Number(btn.dataset.toggleSku);
-          const item = state.stopList[idx];
-          item.stopped = !item.stopped;
-          addLog(`${item.sku}: ${item.stopped ? 'в стоп' : 'в продажу'}`);
-          render();
-        };
-      });
-    }
-
-    function renderLog() {
-      const clearBtn = `<div class="btns" style="margin-bottom:8px;">
-        <button class="act" id="exportLogBtn">Экспорт .txt</button>
-        <button class="act" id="resetStateBtn">Сброс смены</button>
-      </div>`;
-
-      const rows = state.log.map(entry =>
-        `<div class="log-row">[${entry.time}] ${entry.text}</div>`
-      ).join('');
-
-      mainEl.innerHTML = clearBtn + (rows || '<div class="empty">Лог пуст</div>');
-
-      document.getElementById('exportLogBtn').onclick = () => {
-        const text = state.log.map(e => `[${e.time}] ${e.text}`).join('\n');
-        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'ds12_shift_log.txt';
-        a.click();
-        URL.revokeObjectURL(a.href);
-      };
-
-      document.getElementById('resetStateBtn').onclick = () => {
-        state = structuredClone(DEFAULT_STATE);
-        saveState();
-        render();
-      };
-    }
-
-    function closeModal() {
-      modalBg.classList.remove('open');
-      modalEl.innerHTML = '';
-    }
-
-    modalBg.onclick = (e) => {
-      if (e.target === modalBg) closeModal();
-    };
-
-    function openAssignModal(orderId) {
-      const order = state.orders.find(o => o.id === orderId);
-      if (!order) return;
-      modalEl.innerHTML = `
-        <div class="title" style="margin-bottom:8px;">Курьер для ${orderId}</div>
-        ${state.couriers.map(c =>
-          `<button class="act row-btn" data-c="${c}">${c}</button>`
-        ).join('')}
-        <button class="act row-btn" id="cancelModal">Отмена</button>
-      `;
-      modalEl.querySelectorAll('[data-c]').forEach(btn => {
-        btn.onclick = () => {
-          const val = btn.dataset.c;
-          order.courier = val === 'Снять' ? '—' : val;
-          if (order.courier !== '—' && order.status === 'Сборка') {
-            order.status = 'В пути';
-          }
-          addLog(`${orderId}: курьер -> ${order.courier}`);
-          closeModal();
-          render();
-        };
-      });
-      document.getElementById('cancelModal').onclick = closeModal;
-      modalBg.classList.add('open');
-    }
-
-    function openIncidentModal(orderId) {
-      const order = state.orders.find(o => o.id === orderId);
-      if (!order) return;
-      modalEl.innerHTML = `
-        <div class="title">Инцидент · ${orderId}</div>
-        <input id="incText" type="text" placeholder="Причина (нет связи, возврат...)" />
-        <div class="btns">
-          <button class="act" id="saveInc">Записать</button>
-          <button class="act" id="cancelModal">Отмена</button>
-        </div>
-      `;
-      document.getElementById('saveInc').onclick = () => {
-        const text = document.getElementById('incText').value.trim() || 'Без описания';
-        order.status = 'Проблема';
-        addLog(`Инцидент ${orderId}: ${text}`);
-        closeModal();
-        render();
-      };
-      document.getElementById('cancelModal').onclick = closeModal;
-      modalBg.classList.add('open');
-      setTimeout(() => document.getElementById('incText')?.focus(), 0);
-    }
-
-    document.querySelectorAll('.tabs button').forEach(btn => {
-      btn.onclick = () => {
-        document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentTab = btn.dataset.tab;
-        render();
-      };
-    });
-
-    function render() {
-      renderHeader();
-      renderFilters();
-      if (currentTab === 'orders') renderOrders();
-      else if (currentTab === 'stop') renderStopList();
-      else renderLog();
-    }
-
-    window.addEventListener('online', renderHeader);
-    window.addEventListener('offline', renderHeader);
-
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
-    }
-
-    render();
-  </script>
-</body>
-</html>
+// Автодоставка очереди при появлении сети и периодический pull
+window.addEventListener('online', () => {
+  renderHeader();
+  flushOutbox();
+});
+setInterval(() => {
+  if (navigator.onLine && state.token) {
+    flushOutbox().then(() => pullShiftState());
+  }
+}, 15000);
