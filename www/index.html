@@ -1,382 +1,143 @@
-<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#e5e7eb" />
-  <title>Доставка — панель смены</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100dvh;
-      background: #d9dde2;
-      color: #1f2328;
-      font-family: Arial, Helvetica, sans-serif;
-      display: flex;
-      justify-content: center;
-      padding: 12px;
+const SHIFT_CODE = 'ds12';
+const API_BASE = 'https://api.example.invalid'; // адрес развёрнутого FastAPI
+const OUTBOX_KEY = 'ds12_outbox_v1';
+
+function loadOutbox() {
+  try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch { return []; }
+}
+
+function saveOutbox(q) {
+  localStorage.setItem(OUTBOX_KEY, JSON.stringify(q));
+}
+
+function getAuthHeaders(extra = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extra };
+  if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+  return headers;
+}
+
+async function loginApi(username, password) {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  state.token = data.access_token;
+  state.role = data.role;
+  state.username = username;
+  saveState();
+  addLog(`Вход выполнен: ${username} (${data.role})`);
+  await pullShiftState();
+  await flushOutbox();
+}
+
+async function pullShiftState() {
+  if (!navigator.onLine || !state.token) return;
+  const res = await fetch(`${API_BASE}/api/shifts/${SHIFT_CODE}/state`, {
+    headers: getAuthHeaders(),
+  });
+  if (res.status === 401) {
+    state.token = null;
+    saveState();
+    openLoginModal('Сессия истекла, войдите снова');
+    return;
+  }
+  if (!res.ok) return;
+  const remote = await res.json();
+  state.orders = remote.orders ?? state.orders;
+  state.stopList = remote.stopList ?? state.stopList;
+  if (Array.isArray(remote.log) && remote.log.length) state.log = remote.log;
+  saveState();
+  render();
+}
+
+async function enqueueMutation(mutation) {
+  const queue = loadOutbox();
+  queue.push({
+    ...mutation,
+    clientId: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random())),
+    ts: Date.now(),
+  });
+  saveOutbox(queue);
+  await flushOutbox();
+}
+
+async function flushOutbox() {
+  if (!navigator.onLine || !state.token) return;
+  const queue = loadOutbox();
+  const remaining = [];
+
+  for (const op of queue) {
+    const res = await fetch(`${API_BASE}${op.path}`, {
+      method: op.method,
+      headers: getAuthHeaders({ 'If-Match': String(op.version ?? 1) }),
+      body: JSON.stringify(op.body),
+    }).catch(() => null);
+
+    if (!res) {
+      remaining.push(op);
+      continue;
     }
-    .frame {
-      width: 100%;
-      max-width: 400px;
-      height: min(820px, 96dvh);
-      background: #f3f4f6;
-      border: 1px solid #9ca3af;
-      display: flex;
-      flex-direction: column;
+    if (res.status === 401) {
+      remaining.push(op);
+      state.token = null;
+      saveState();
+      openLoginModal('Требуется повторный вход');
+      break;
     }
-    .top {
-      background: #e5e7eb;
-      border-bottom: 1px solid #9ca3af;
-      padding: 10px 12px;
+    if (res.status === 409) {
+      addLog(`Конфликт версии по ${op.path} — обновляю состояние смены`);
+      await pullShiftState();
+      continue;
     }
-    .top-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 8px;
+    if (res.status === 403) {
+      addLog(`Нет прав (RBAC) для ${op.path}`);
+      continue;
     }
-    .title {
-      font-size: 15px;
-      font-weight: 700;
+    if (!res.ok) {
+      remaining.push(op);
     }
-    .net {
-      font-size: 11px;
-      font-family: Consolas, monospace;
-      color: #374151;
-    }
-    .sub {
-      margin-top: 3px;
-      font-size: 12px;
-      color: #4b5563;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .filters {
-      display: flex;
-      gap: 4px;
-      padding: 6px 8px;
-      background: #f9fafb;
-      border-bottom: 1px solid #d1d5db;
-      overflow-x: auto;
-    }
-    .flt {
-      border: 1px solid #9ca3af;
-      background: #fff;
-      color: #1f2328;
-      padding: 4px 8px;
-      font-size: 12px;
-      cursor: pointer;
-      white-space: nowrap;
-    }
-    .flt.active {
-      background: #2563eb;
-      border-color: #1d4ed8;
-      color: #fff;
-    }
-    .main {
-      flex: 1;
-      overflow-y: auto;
-      padding: 8px;
-    }
-    .item {
-      background: #fff;
-      border: 1px solid #cbd5e1;
-      padding: 8px 10px;
-      margin-bottom: 8px;
-    }
-    .item-head {
-      display: flex;
-      justify-content: space-between;
-      font-size: 13px;
-      margin-bottom: 4px;
-    }
-    .mono {
-      font-family: Consolas, monospace;
-      font-size: 12px;
-    }
-    .st-bad { color: #b91c1c; font-weight: 700; }
-    .st-warn { color: #b45309; font-weight: 700; }
-    .st-ok { color: #15803d; font-weight: 700; }
-    .line { font-size: 12px; color: #374151; margin: 2px 0; }
-    .btns {
-      display: flex;
-      gap: 6px;
-      margin-top: 6px;
-    }
-    button.act {
-      padding: 5px 8px;
-      font-size: 12px;
-      border: 1px solid #6b7280;
-      background: #f3f4f6;
-      color: #111827;
-      cursor: pointer;
-    }
-    button.act:active { background: #e5e7eb; }
-    .tabs {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      border-top: 1px solid #9ca3af;
-      background: #e5e7eb;
-    }
-    .tabs button {
-      border: none;
-      border-right: 1px solid #cbd5e1;
-      background: transparent;
-      padding: 10px 4px;
-      font-size: 12px;
-      cursor: pointer;
-      color: #374151;
-    }
-    .tabs button:last-child { border-right: none; }
-    .tabs button.active {
-      background: #fff;
-      color: #111827;
-      font-weight: 700;
-    }
-    .modal-bg {
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,.35);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
-    }
-    .modal-bg.open { display: flex; }
-    .modal {
-      width: 100%;
-      max-width: 320px;
-      background: #fff;
-      border: 1px solid #4b5563;
-      padding: 12px;
-    }
-    .modal input {
-      width: 100%;
-      padding: 6px;
-      margin: 8px 0;
-      border: 1px solid #6b7280;
-      font-size: 13px;
-    }
-    .modal .row-btn {
-      width: 100%;
-      text-align: left;
-      margin-bottom: 6px;
-    }
-    .log-row {
-      font-size: 12px;
-      font-family: Consolas, monospace;
-      padding: 5px 0;
-      border-bottom: 1px solid #e5e7eb;
-    }
-  </style>
-</head>
-<body>
-  <div class="frame">
-    <div class="top">
-      <div class="top-row">
-        <div class="title">ДС-12 · Менеджер доставки</div>
-        <div class="net" id="netStatus">ONLINE</div>
-      </div>
-      <div class="sub" id="lastEvent">Статус: смена открыта</div>
+  }
+
+  saveOutbox(remaining);
+  renderHeader();
+}
+
+function openLoginModal(hint = 'Вход в смену ДС-12') {
+  modalEl.innerHTML = `
+    <div class="title">${hint}</div>
+    <input id="loginUser" type="text" placeholder="Логин (например, mgr_ivan)" value="${state.username || ''}" />
+    <input id="loginPass" type="password" placeholder="Пароль" />
+    <div class="btns">
+      <button class="act" id="submitLogin">Войти</button>
+      <button class="act" id="cancelModal">Офлайн-режим</button>
     </div>
-
-    <div class="filters" id="filters"></div>
-    <div class="main" id="main"></div>
-
-    <div class="tabs">
-      <button class="active" data-tab="orders">Заказы</button>
-      <button data-tab="stop">Стоп-лист</button>
-      <button data-tab="log">Лог</button>
-    </div>
-  </div>
-
-  <div class="modal-bg" id="modalBg">
-    <div class="modal" id="modal"></div>
-  </div>
-
-  <script>
-    const manifest = {
-      name: "Менеджер доставки",
-      short_name: "ДС-12",
-      start_url: ".",
-      display: "standalone",
-      background_color: "#f3f4f6",
-      theme_color: "#e5e7eb"
-    };
-    const mLink = document.createElement("link");
-    mLink.rel = "manifest";
-    mLink.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" }));
-    document.head.appendChild(mLink);
-
-    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-      const sw = `
-        const C = "ds12-cache-1";
-        self.addEventListener("install", e => e.waitUntil(caches.open(C).then(c => c.addAll(["./"]))));
-        self.addEventListener("fetch", e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
-      `;
-      navigator.serviceWorker.register(URL.createObjectURL(new Blob([sw], { type: "text/javascript" }))).catch(() => {});
-    }
-
-    const STATUS = {
-      ALL: "Все",
-      PICKING: "Сборка",
-      DELAYED: "Опоздание",
-      ON_DELIVERY: "В пути",
-      INCIDENT: "Проблема"
-    };
-    const COURIERS = [
-      { name: "Артём К.", active: 2 },
-      { name: "Мария С.", active: 1 },
-      { name: "Денис Р.", active: 3 }
-    ];
-
-    const db = JSON.parse(localStorage.getItem("ds12_student_v1") || "null") || {
-      tab: "orders",
-      filter: "ALL",
-      lastEvent: "Статус: смена открыта",
-      orders: [
-        { id: "ORD-401", status: "DELAYED", sla: -6, courier: "Артём К.", sum: 2840 },
-        { id: "ORD-402", status: "PICKING", sla: 18, courier: "—", sum: 1590 },
-        { id: "ORD-403", status: "ON_DELIVERY", sla: 9, courier: "Денис Р.", sum: 4120 },
-        { id: "ORD-404", status: "INCIDENT", sla: -2, courier: "Мария С.", sum: 980 }
-      ],
-      stop: [
-        { sku: "SKU-104", name: "Молоко 1л", blocked: true },
-        { sku: "SKU-219", name: "Авокадо шт.", blocked: false },
-        { sku: "SKU-305", name: "Хлеб", blocked: false }
-      ],
-      logs: ["09:00 открытие смены"]
-    };
-
-    function save(msg) {
-      if (msg) {
-        db.lastEvent = msg;
-        const t = new Date().toTimeString().slice(0, 5);
-        db.logs.unshift(`${t} ${msg}`);
-        db.logs = db.logs.slice(0, 40);
-      }
-      localStorage.setItem("ds12_student_v1", JSON.stringify(db));
+  `;
+  document.getElementById('submitLogin').onclick = async () => {
+    const u = document.getElementById('loginUser').value.trim();
+    const p = document.getElementById('loginPass').value;
+    if (!u) return;
+    try {
+      await loginApi(u, p);
+      closeModal();
       render();
+    } catch (e) {
+      addLog(`Ошибка входа: ${e.message}`);
     }
+  };
+  document.getElementById('cancelModal').onclick = closeModal;
+  modalBg.classList.add('open');
+}
 
-    function openModal(html) {
-      document.getElementById("modal").innerHTML = html;
-      document.getElementById("modalBg").classList.add("open");
-    }
-    function closeModal() {
-      document.getElementById("modalBg").classList.remove("open");
-    }
-    document.getElementById("modalBg").addEventListener("click", e => {
-      if (e.target.id === "modalBg") closeModal();
-    });
-
-    function statusClass(s) {
-      if (s === "DELAYED" || s === "INCIDENT") return "st-bad";
-      if (s === "PICKING") return "st-warn";
-      return "st-ok";
-    }
-
-    function render() {
-      document.getElementById("lastEvent").textContent = db.lastEvent;
-      document.getElementById("netStatus").textContent = navigator.onLine ? "ONLINE" : "OFFLINE";
-      document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === db.tab));
-
-      const filters = document.getElementById("filters");
-      filters.style.display = db.tab === "orders" ? "flex" : "none";
-      filters.innerHTML = Object.entries(STATUS).map(([k, v]) =>
-        `<button class="flt ${db.filter === k ? "active" : ""}" onclick="db.filter='${k}';save()">${v}</button>`
-      ).join("");
-
-      const main = document.getElementById("main");
-      if (db.tab === "orders") {
-        const rows = db.filter === "ALL" ? db.orders : db.orders.filter(o => o.status === db.filter);
-        main.innerHTML = rows.map(o => `
-          <div class="item">
-            <div class="item-head">
-              <span class="mono"><b>${o.id}</b> (${o.sum} р.)</span>
-              <span class="${statusClass(o.status)}">${STATUS[o.status]}</span>
-            </div>
-            <div class="line">Курьер: ${o.courier}</div>
-            <div class="line">${o.sla < 0 ? `Просрочка ${-o.sla} мин` : `Осталось ${o.sla} мин`}</div>
-            <div class="btns">
-              <button class="act" onclick="pickCourier('${o.id}')">Назначить</button>
-              <button class="act" onclick="addIncident('${o.id}')">Инцидент</button>
-            </div>
-          </div>
-        `).join("") || `<div class="line">Пусто</div>`;
-      } else if (db.tab === "stop") {
-        main.innerHTML = db.stop.map(s => `
-          <div class="item">
-            <div class="item-head">
-              <span><b>${s.name}</b> <span class="mono">${s.sku}</span></span>
-              <span>${s.blocked ? "БЛОК" : "ОК"}</span>
-            </div>
-            <button class="act" onclick="toggleSku('${s.sku}')">${s.blocked ? "Снять блок" : "В стоп-лист"}</button>
-          </div>
-        `).join("");
-      } else {
-        main.innerHTML = `
-          <div class="item">
-            ${db.logs.map(l => `<div class="log-row">${l}</div>`).join("")}
-            <div class="btns"><button class="act" onclick="resetState()">Сброс</button></div>
-          </div>
-        `;
-      }
-    }
-
-    window.pickCourier = id => {
-      const o = db.orders.find(x => x.id === id);
-      openModal(`
-        <div><b>Курьер для ${o.id}</b></div>
-        <div style="margin-top:8px">
-          ${COURIERS.map(c => `<button class="act row-btn" onclick="setCourier('${o.id}','${c.name}')">${c.name} (заказов: ${c.active})</button>`).join("")}
-        </div>
-        <button class="act" onclick="closeModal()">Закрыть</button>
-      `);
-    };
-    window.setCourier = (id, name) => {
-      const o = db.orders.find(x => x.id === id);
-      o.courier = name;
-      o.status = "ON_DELIVERY";
-      closeModal();
-      save(`${id} -> ${name}`);
-    };
-    window.addIncident = id => {
-      openModal(`
-        <div><b>Инцидент ${id}</b></div>
-        <input id="incNote" type="text" placeholder="причина" />
-        <div class="btns">
-          <button class="act" onclick="saveIncident('${id}')">Ок</button>
-          <button class="act" onclick="closeModal()">Отмена</button>
-        </div>
-      `);
-    };
-    window.saveIncident = id => {
-      const txt = (document.getElementById("incNote").value || "").trim() || "без комментария";
-      const o = db.orders.find(x => x.id === id);
-      o.status = "INCIDENT";
-      closeModal();
-      save(`инцидент ${id}: ${txt}`);
-    };
-    window.toggleSku = sku => {
-      const s = db.stop.find(x => x.sku === sku);
-      s.blocked = !s.blocked;
-      save(`${sku} -> ${s.blocked ? "BLOCK" : "OK"}`);
-    };
-    window.resetState = () => {
-      localStorage.removeItem("ds12_student_v1");
-      location.reload();
-    };
-
-    document.querySelectorAll(".tabs button").forEach(b => {
-      b.addEventListener("click", () => { db.tab = b.dataset.tab; save(); });
-    });
-    window.addEventListener("online", render);
-    window.addEventListener("offline", render);
-    render();
-  </script>
-</body>
-</html>
+// Автодоставка очереди при появлении сети и периодический pull
+window.addEventListener('online', () => {
+  renderHeader();
+  flushOutbox();
+});
+setInterval(() => {
+  if (navigator.onLine && state.token) {
+    flushOutbox().then(() => pullShiftState());
+  }
+}, 15000);
