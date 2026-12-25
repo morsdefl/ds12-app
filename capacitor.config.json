@@ -1,0 +1,8 @@
+{
+  "appId": "ru.mirea.ds12.freshops",
+  "appName": "ДС-12",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
