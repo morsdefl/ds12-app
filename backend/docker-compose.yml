@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ds12
+      POSTGRES_USER: ds12
+      POSTGRES_PASSWORD: ds12
+    ports:
+      - "5432:5432"
+    volumes:
+      - ds12_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ds12 -d ds12"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    command: >
+      sh -c "python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg2://ds12:ds12@db:5432/ds12
+      SECRET_KEY: ${SECRET_KEY:-replace-in-prod-secret}
+      CORS_ORIGINS: "*"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  ds12_pgdata:
