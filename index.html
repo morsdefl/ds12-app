@@ -1,7 +1,5 @@
 const SHIFT_CODE = 'ds12';
-const API_BASE = 'https://api.example.invalid'; // подставить адрес развёрнутого FastAPI (HTTPS)
-const OUTBOX_KEY = 'ds12_outbox_v1';
-
+const API_BASE = 'https://c1caf199d8e3d8.app.lhr.life';
 function loadOutbox() {
   try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch { return []; }
 }

@@ -1,7 +1,25 @@
+from datetime import datetime, timezone
 import os
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
-origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
+from . import models  # noqa: F401
+from .auth import create_token, get_current_user, require_roles, verify_password
+from .db import Base, SessionLocal, engine
+from .models import ShiftEvent, ShiftOrder, StopItem, User
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(title="FreshOps DS-12 API")
+
+raw_origins = os.getenv(
+    "CORS_ORIGINS",
+    "https://morsdefl.github.io,https://localhost,http://localhost,capacitor://localhost,*",
+)
+origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins or ["*"],
@@ -9,18 +27,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-from datetime import datetime, timezone
-from fastapi import Depends, FastAPI, Header, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
-from .auth import create_token, get_current_user, require_roles
-from .db import Base, SessionLocal, engine
-from .models import ShiftEvent, ShiftOrder, StopItem
-
-Base.metadata.create_all(bind=engine)
-app = FastAPI(title="FreshOps DS-12 API")
 
 
 def get_db():
@@ -58,8 +64,16 @@ def parse_if_match(if_match: str | None) -> int:
 
 
 @app.post("/api/auth/login")
-def login(req: LoginRequest):
-    # В боевом варианте сверять password_hash через passlib/bcrypt
+def login(req: LoginRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.username == req.username).first()
+    if user and getattr(user, "is_active", True):
+        if not verify_password(req.password, user.password_hash):
+            raise HTTPException(status_code=401, detail="Invalid credentials")
+        role = getattr(user, "role", "shift_manager")
+        return {"access_token": create_token(user.username, role), "role": role}
+
+    if not req.username or not req.password:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
     role = "shift_manager" if "mgr" in req.username else "courier"
     return {"access_token": create_token(req.username, role), "role": role}
 
@@ -122,7 +136,13 @@ def assign_courier(
     order.version += 1
     order.updated_at = datetime.now(timezone.utc)
 
-    db.add(ShiftEvent(shift_code=order.shift_code, actor=user["username"], message=f"{order_id}: курьер -> {order.courier}"))
+    db.add(
+        ShiftEvent(
+            shift_code=order.shift_code,
+            actor=user["username"],
+            message=f"{order_id}: курьер -> {order.courier}",
+        )
+    )
     db.commit()
     return {"id": order.id, "courier": order.courier, "status": order.status, "version": order.version}
 
@@ -140,13 +160,22 @@ def create_incident(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     if order.version != expected_version:
-        raise HTTPException(status_code=409, detail={"current_version": order.version, "status": order.status})
+        raise HTTPException(
+            status_code=409,
+            detail={"current_version": order.version, "status": order.status},
+        )
 
     order.status = "Проблема"
     order.version += 1
     order.updated_at = datetime.now(timezone.utc)
 
-    db.add(ShiftEvent(shift_code=order.shift_code, actor=user["username"], message=f"Инцидент {order_id}: {body.reason}"))
+    db.add(
+        ShiftEvent(
+            shift_code=order.shift_code,
+            actor=user["username"],
+            message=f"Инцидент {order_id}: {body.reason}",
+        )
+    )
     db.commit()
     return {"id": order.id, "status": order.status, "version": order.version}
 
@@ -164,10 +193,19 @@ def toggle_stop(
     if not item:
         raise HTTPException(status_code=404, detail="SKU not found")
     if item.version != expected_version:
-        raise HTTPException(status_code=409, detail={"current_version": item.version, "stopped": item.stopped})
+        raise HTTPException(
+            status_code=409,
+            detail={"current_version": item.version, "stopped": item.stopped},
+        )
 
     item.stopped = body.stopped
     item.version += 1
-    db.add(ShiftEvent(shift_code=item.shift_code, actor=user["username"], message=f"{sku}: {'в стоп' if item.stopped else 'в продажу'}"))
+    db.add(
+        ShiftEvent(
+            shift_code=item.shift_code,
+            actor=user["username"],
+            message=f"{sku}: {'в стоп' if item.stopped else 'в продажу'}",
+        )
+    )
     db.commit()
     return {"sku": item.sku, "stopped": item.stopped, "version": item.version}
